@@ -27,7 +27,7 @@ The image at the top uses this unedited screenshot of Trail during a real task:
 
 ## Requirements
 
-- OpenCode **2.6** or newer. It uses the V2 plugin API; OpenCode 1.x can't load it.
+- An OpenCode **server** of 2.6 or newer (`opencode api get /api/info` shows it; `opencode --version` shows only the terminal command's version, which can be older). It uses the V2 plugin API; OpenCode 1.x can't load it.
 - **OpenCode Desktop** to see the card. The server half also runs on its own, for example on a remote machine you connect Desktop to.
 
 ## Install
@@ -52,7 +52,8 @@ Paste this into OpenCode on the machine that runs your OpenCode server:
 ```text
 Install the OpenCode plugin Trail: git clone https://github.com/dishitpala/opencode-trail
 into ~/.config/opencode/plugins/opencode-trail (ask me first if that folder exists).
-It needs OpenCode 2.6 or newer. Then check it loaded with
+It needs an OpenCode server of 2.6 or newer: check "version" in `opencode api get /api/info`
+(opencode may be in ~/.opencode/bin). Then check it loaded with
 opencode api post /api/rpc/opencode-trail/get --data '{"input":{"sessionID":"test"}}'
 and tell me to turn on "Trail" in Desktop under Settings › Extensions › Plugins.
 ```
