@@ -39,6 +39,9 @@ const MAX_CONTENT = 300
 // Shared across plugin instances (one per location) in this server process,
 // so a GUI call routed to any location still sees the latest plan.
 const cache = (globalThis.__opencodeTrailCache ??= new Map())
+// Steps of a finished or interrupted task, per session, kept until the
+// agent's first plan_update of the next task (to drop any it carries over).
+const flushed = (globalThis.__opencodeTrailFlushed ??= new Map())
 
 const OBJECT = { type: "object", additionalProperties: true }
 
@@ -54,13 +57,34 @@ Rules:
 - Use "cancelled" for steps that turned out to be unnecessary.
 - Keep each item short (under ~10 words), in imperative form, e.g. "Add data sync and scrubbing".`
 
-const GUIDANCE = `For EVERY user message, first call ${TOOL_NAME} with the steps you will take (one or two items is fine for simple requests), before any other tool call or answer. On a new message, if your current checklist still has unfinished steps, keep them and add the new steps after them; if every step is finished, start a fresh list with only the new steps. Keep exactly one item in_progress while you work and update it as each step completes; mark the last item completed before your final reply. The user sees it as a live checklist.`
+const GUIDANCE = `For EVERY user message, first call ${TOOL_NAME} with the steps you will take (one or two items is fine for simple requests), before any other tool call or answer. Each task gets its own checklist: when the user sends a new message after you finished or were interrupted, start a fresh list with only the steps for what you will do now (after an interruption, list the work that remains, not the steps already done). Only when the user sends a message while you are still working on a task, keep your current list and add the new steps after it. Keep exactly one item in_progress while you work and update it as each step completes; mark the last item completed before your final reply. The user sees it as a live checklist.`
 
 // The moment a message is sent the card shows "Planning…" (an empty plan
-// flagged as a placeholder) until the agent sends its own steps. If the
-// current checklist still has unfinished steps, it stays instead (flagged
-// followUp) and the agent adds the new steps to it. The user's message text
-// is never shown.
+// flagged as a placeholder) until the agent sends its own steps. Only when
+// the message arrives while the agent is still working (the session is busy)
+// does the current checklist stay instead (flagged followUp), so the agent
+// adds the new steps to it. A finished or interrupted task never carries
+// over. The user's message text is never shown.
+
+// Is the session still working? Its info records when it last went busy and
+// idle; the prompt hook runs before the new message starts work.
+function isBusy(info) {
+  const time = info?.time
+  if (!time || typeof time.busy !== "number") return false
+  return time.busy > (typeof time.idle === "number" ? time.idle : 0)
+}
+
+// First plan_update after a flush: drop finished steps copied from the
+// previous task (the model sees its old list in history).
+function dropCarried(sessionID, items) {
+  const old = flushed.get(sessionID)
+  flushed.delete(sessionID)
+  if (!old?.length) return { items, dropped: 0 }
+  const done = new Set(old.filter((item) => item.status === "completed").map((item) => item.content.toLowerCase()))
+  const kept = items.filter((item) => !(item.status === "completed" && done.has(item.content.toLowerCase())))
+  if (!kept.length) return { items, dropped: 0 }
+  return { items: kept, dropped: items.length - kept.length }
+}
 
 function normalizeItems(raw) {
   if (!Array.isArray(raw)) return null
@@ -161,12 +185,16 @@ export default {
         },
         options: { codemode: false },
         async execute(input, call) {
-          const items = normalizeItems(input?.items)
-          if (!items) throw new Error("items must be an array of { content, status }")
+          const given = normalizeItems(input?.items)
+          if (!given) throw new Error("items must be an array of { content, status }")
+          const { items, dropped } = dropCarried(call.sessionID, given)
           const plan = items.length ? { items, updated: Date.now() } : null
           resetNudge(call.sessionID)
           await save(call.sessionID, plan)
-          return { content: summary(items), metadata: { opencodeTrail: plan } }
+          const note = dropped
+            ? ` Removed ${dropped} finished step${dropped === 1 ? "" : "s"} from the previous task: a new task starts a fresh checklist; don't include them again.`
+            : ""
+          return { content: summary(items) + note, metadata: { opencodeTrail: plan } }
         },
       })
       editor.add(downloadTool(ctx))
@@ -239,20 +267,32 @@ export default {
     const stopWeb = startWebWatcher(ctx, (payload) => rpc.events.emit("web", payload))
 
     // A new message shows the card right away, even before the model calls
-    // plan_update: the current checklist when steps are still running,
-    // otherwise "Planning…". The agent's next plan_update call replaces either.
+    // plan_update: the current checklist when the agent is still working on
+    // it, otherwise "Planning…" (a finished or interrupted task is flushed).
+    // The agent's next plan_update call replaces either.
     const promptHook = await ctx.session.hook("prompt", async (event) => {
       try {
         const sessionID = event?.sessionID
         if (typeof sessionID !== "string" || !sessionID) return
         const current = await load(sessionID)
+        let busy = false
+        try {
+          const result = await ctx.session.get({ sessionID })
+          busy = isBusy(result?.data ?? result)
+        } catch {
+          busy = false
+        }
         const unfinished = current?.items?.some((item) => item.status === "pending" || item.status === "in_progress")
-        if (current && !current.placeholder && unfinished) {
+        if (busy && current && !current.placeholder && unfinished) {
+          flushed.delete(sessionID)
           // The checklist carries on, and so do the URLs under its steps.
           const { followUp: _old, ...rest } = current
           await save(sessionID, { ...rest, updated: Date.now(), followUp: true })
         } else {
           clearWeb(sessionID) // a fresh checklist starts with an empty URL list
+          if (current?.items?.length && !current.placeholder) flushed.set(sessionID, current.items)
+          else flushed.delete(sessionID)
+          if (flushed.size > 500) flushed.delete(flushed.keys().next().value)
           await save(sessionID, { items: [], updated: Date.now(), placeholder: true })
         }
       } catch (error) {
