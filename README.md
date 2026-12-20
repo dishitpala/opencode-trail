@@ -47,28 +47,21 @@ No configuration is needed. Leave `experimental.todo` off in `opencode.json` so 
 
 ## Install with AI
 
-Paste this into OpenCode, or any coding agent with shell access, on the machine that runs your OpenCode server.
+Paste this into OpenCode on the machine that runs your OpenCode server:
 
 ```text
-Install the OpenCode plugin "Trail" (id: opencode-trail) from https://github.com/dishitpala/opencode-trail
-
-1. Run `opencode --version`. Trail needs OpenCode 2.6 or newer. If it's older, stop and tell me.
-2. Clone the repo to ~/.config/opencode/plugins/opencode-trail, so that server.js,
-   package.json and the gui/ folder are directly inside it.
-3. If ~/.config/opencode/plugins/opencode-trail already exists, show me what's there and
-   ask before replacing it. If an old ~/.config/opencode/plugins/plan-checklist folder
-   exists, ask me before removing it, so the plugin doesn't load twice.
-4. Check opencode.json (in ~/.config/opencode/). If "experimental.todo" is true, tell me:
-   it should be off so the agent uses Trail's plan_update tool. Don't change anything else.
-5. Wait a few seconds for the server to load the plugin, then run:
-   opencode api post /api/rpc/opencode-trail/get --data '{"input":{"sessionID":"test"}}'
-   It should print {"output":{"plan":null}}. If it doesn't, look for "opencode-trail" in
-   ~/.local/share/opencode/log/opencode.log and tell me what went wrong.
-6. Finish by telling me to open OpenCode Desktop, go to Settings › Extensions › Plugins,
-   then turn on and approve "Trail".
+Install the OpenCode plugin Trail: git clone https://github.com/dishitpala/opencode-trail
+into ~/.config/opencode/plugins/opencode-trail (ask me first if that folder exists).
+It needs OpenCode 2.6 or newer. Then check it loaded with
+opencode api post /api/rpc/opencode-trail/get --data '{"input":{"sessionID":"test"}}'
+and tell me to turn on "Trail" in Desktop under Settings › Extensions › Plugins.
 ```
 
-If OpenCode Desktop connects to a server on another machine, run the prompt on that machine.
+## Optional: a cleaner chat
+
+Trail already shows the agent's steps, commands, downloads, subagents and pages, so the same activity in the chat timeline becomes repetition. To hide it, open **Settings › Preferences › Timeline**, expand **Advanced** under **Timeline detail**, and turn off every activity in the list (shell, edits, thinking, subagents, notices, tools and commentary). The chat then shows just your messages and the agent's replies, with the work in the Trail card.
+
+This is a Desktop setting, not part of Trail. Turn the activities back on at any time, or drag **Timeline detail** back to a preset.
 
 ## How it works
 
