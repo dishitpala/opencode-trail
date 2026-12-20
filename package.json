@@ -1,0 +1,13 @@
+{
+  "name": "opencode-trail",
+  "version": "1.0.0",
+  "description": "OpenCode plugin: shows the agent's live steps, downloads, subagents and the web pages it reads, above the composer",
+  "license": "MIT",
+  "repository": "github:dishitpala/opencode-trail",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./server.js",
+    "./gui-experimental": "./gui/plugin.toml"
+  }
+}

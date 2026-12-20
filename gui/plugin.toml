@@ -1,0 +1,7 @@
+id = "opencode-trail"
+name = "Trail"
+version = "1.0.0"
+contract = "1.22"
+entry = "init.ts"
+description = "Shows the agent's live steps, downloads, subagents and the web pages it reads, above the composer"
+capabilities = ["server-rpc"]
