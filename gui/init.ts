@@ -15,6 +15,7 @@ import ui from "@opencode/ui"
 
 const RPC_ID = "opencode-trail"
 const POLL_S = 4
+const STARTING_WAITS_S = [0.15, 0.3, 0.6, 1, 2, 4] // between tries while the server part is still starting
 const MAX_LIST_H = 340
 
 // Card look
@@ -127,22 +128,36 @@ export default plugin.defineWindow((ctx) => {
     changed.Fire()
   }
 
+  // Calls the server part; null when it fails. OpenCode starts a folder's
+  // plugins when a session in it is opened, and answers "rpc.unavailable" until
+  // they are ready (usually well under a second), so ask again rather than
+  // take that for "nothing to show".
+  async function callServer(method: string, sessionId: string, directory?: string) {
+    const dir = directory || directories.get(sessionId)
+    const options = dir ? { directory: dir, timeout: 10 } : { timeout: 10 }
+    for (let tries = 0; ; tries++) {
+      const res = await Server.RpcAsync(RPC_ID, method, { sessionID: sessionId }, options)
+      // The HTTP API answers `{ output: { … } }`; accept an unwrapped body too.
+      if (res.ok) return res.json && typeof res.json === "object" && "output" in res.json ? res.json.output : res.json
+      const starting = res.json?.type === "rpc.unavailable"
+      if (!starting || tries >= STARTING_WAITS_S.length) return null
+      await task.wait(STARTING_WAITS_S[tries])
+      if (stopped) return null
+    }
+  }
+
   function fetchPlan(sessionId: string, directory?: string) {
     if (inflight.has(sessionId)) return
     inflight.add(sessionId)
-    const dir = directory || directories.get(sessionId)
+    const before = plans.get(sessionId)
     task.spawn(async () => {
       try {
-        const res = await Server.RpcAsync(
-          RPC_ID,
-          "get",
-          { sessionID: sessionId },
-          dir ? { directory: dir, timeout: 10 } : { timeout: 10 },
-        )
-        // The HTTP API answers `{ output: { plan } }`; accept an unwrapped body too.
-        const body = res.json && typeof res.json === "object" && "output" in res.json ? res.json.output : res.json
-        if (res.ok) setPlan(sessionId, normalize(body?.plan))
-        else if (!plans.has(sessionId)) (plans.set(sessionId, null), changed.Fire())
+        const body = await callServer("get", sessionId, directory)
+        if (body) {
+          const plan = normalize(body.plan)
+          // An event that arrived while we asked is newer than "no plan".
+          if (plan || plans.get(sessionId) === before) setPlan(sessionId, plan)
+        } else if (!plans.has(sessionId)) (plans.set(sessionId, null), changed.Fire())
       } catch {
         if (!plans.has(sessionId)) (plans.set(sessionId, null), changed.Fire())
       } finally {
@@ -197,21 +212,14 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function fetchDownloads(sessionId: string, directory?: string) {
-    const dir = directory || directories.get(sessionId)
     const key = `downloads:${sessionId}`
     if (fetching.has(key)) return
     fetching.add(key)
     const turn = turnOf(sessionId)
     task.spawn(async () => {
       try {
-        const res = await Server.RpcAsync(
-          RPC_ID,
-          "downloads",
-          { sessionID: sessionId },
-          dir ? { directory: dir, timeout: 10 } : { timeout: 10 },
-        )
-        const body = res.json && typeof res.json === "object" && "output" in res.json ? res.json.output : res.json
-        if (!res.ok || !Array.isArray(body?.downloads) || turn !== turnOf(sessionId)) return
+        const body = await callServer("downloads", sessionId, directory)
+        if (!Array.isArray(body?.downloads) || turn !== turnOf(sessionId)) return
         const listed = body.downloads.map(normalizeDownload).filter(Boolean) as Download[]
         downloads.set(sessionId, mergeWork(downloads.get(sessionId), listed))
         downloadsChanged.Fire()
@@ -301,21 +309,14 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function fetchSubagents(sessionId: string, directory?: string) {
-    const dir = directory || directories.get(sessionId)
     const key = `subagents:${sessionId}`
     if (fetching.has(key)) return
     fetching.add(key)
     const turn = turnOf(sessionId)
     task.spawn(async () => {
       try {
-        const res = await Server.RpcAsync(
-          RPC_ID,
-          "subagents",
-          { sessionID: sessionId },
-          dir ? { directory: dir, timeout: 10 } : { timeout: 10 },
-        )
-        const body = res.json && typeof res.json === "object" && "output" in res.json ? res.json.output : res.json
-        if (!res.ok || !Array.isArray(body?.subagents) || turn !== turnOf(sessionId)) return
+        const body = await callServer("subagents", sessionId, directory)
+        if (!Array.isArray(body?.subagents) || turn !== turnOf(sessionId)) return
         const listed = body.subagents.map(normalizeSubagent).filter(Boolean) as Subagent[]
         subagents.set(sessionId, mergeWork(subagents.get(sessionId), listed))
         subagentsChanged.Fire()
@@ -382,16 +383,14 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function fetchWeb(sessionId: string, directory?: string) {
-    const dir = directory || directories.get(sessionId)
     const key = `web:${sessionId}`
     if (fetching.has(key)) return
     fetching.add(key)
     const turn = turnOf(sessionId)
     task.spawn(async () => {
       try {
-        const res = await Server.RpcAsync(RPC_ID, "web", { sessionID: sessionId }, dir ? { directory: dir, timeout: 10 } : { timeout: 10 })
-        const body = res.json && typeof res.json === "object" && "output" in res.json ? res.json.output : res.json
-        if (!res.ok || !Array.isArray(body?.web) || turn !== turnOf(sessionId)) return
+        const body = await callServer("web", sessionId, directory)
+        if (!Array.isArray(body?.web) || turn !== turnOf(sessionId)) return
         // Merge: URLs that arrived by event while this request was out stay,
         // and a finished URL never goes back to loading.
         const next = new Map<string, Web>(web.get(sessionId) ?? [])
