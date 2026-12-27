@@ -1,6 +1,6 @@
 {
   "name": "opencode-trail",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "OpenCode plugin: shows the agent's live steps, downloads, subagents and the web pages it reads, above the composer",
   "license": "MIT",
   "repository": "github:dishitpala/opencode-trail",

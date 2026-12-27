@@ -411,8 +411,20 @@ export default plugin.defineWindow((ctx) => {
     })
   }
 
+  // For a session on another machine (SSH), Desktop runs that machine's copy of
+  // this card, which may only listen to its own server. Since 2.6.7, asking for
+  // all servers from there throws, and the card would never start.
+  function serverEvents() {
+    const prefix = `rpc.${RPC_ID}.`
+    try {
+      return Server.OnEvent(prefix, { allServers: true })
+    } catch {
+      return Server.OnEvent(prefix)
+    }
+  }
+
   // Live updates from the server part.
-  Server.OnEvent(`rpc.${RPC_ID}.`, { allServers: true }).Connect((event) => {
+  serverEvents().Connect((event) => {
     const data = (event.data ?? {}) as Record<string, any>
     const payload = typeof data.sessionID === "string" ? data : ((data.data ?? {}) as Record<string, any>)
     const sessionId = payload.sessionID
